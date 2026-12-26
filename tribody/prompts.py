@@ -32,7 +32,7 @@ FOCUS = {
 }
 ROUTE_SCHEMA = _obj({
     "action": {"type": "string", "enum": ["open", "chat", "council", "build"]},
-    "target": _STR, "who": {"type": "string", "enum": ["claude", "gpt", "gemini"]}, "reason": _STR,
+    "target": _STR, "who": {"type": "string", "enum": ["claude", "gpt", "gemini"]}, "size": {"type": "string", "enum": ["light", "normal"]}, "reason": _STR,
 })
 REVIEW_SCHEMA = _obj({
     "verdict": {"type": "string", "enum": ["pass", "changes"]},
@@ -98,6 +98,11 @@ who 是由谁来回答，只在 action 是 chat 时有用：
 - gemini：要看图片，或者要通读长文档、多份文件、整个项目
 - gpt：数学、逻辑推理、查漏洞、挑错
 - claude：其他所有情况，包括写作、代码和日常问题
+
+size 是难度，决定用轻量模型还是强模型：
+- light：一眼就能做完，做错了也容易发现。例如打招呼、翻译或润色一小段话、简单常识、改文案、改颜色字号、改错别字
+- normal：其他所有情况，包括要推理、要设计、要查原因、要看懂多个文件、涉及数据、金钱、安全、并发
+拿不准就选 normal。
 reason 用不超过 15 个字说明。"""
 
 

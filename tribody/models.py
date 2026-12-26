@@ -68,6 +68,12 @@ def quick(config: dict[str, Any], body: str) -> None:
     override(config, body, "", "low")
 
 
+def thrift(config: dict[str, Any], body: str) -> None:
+    """额度偏低时的小活：有省的型号就换，没有就降思考强度。"""
+    cheap = config["bodies"][body]["saver_model"]
+    override(config, body, cheap, "" if cheap else "low")
+
+
 def override(config: dict[str, Any], body: str, model: str, effort: str) -> None:
     """把对话里临时选的模型写进这一次用的配置副本。"""
     cfg = config["bodies"][body]

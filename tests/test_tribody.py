@@ -795,6 +795,128 @@ class ClaudeQuota(Base):
         self.assertEqual([q["left_pct"] for q in self.app.gov._state["claude"]["quota"]], [70, 88])
 
 
+class Saver(Base):
+    def quota(self, **left):
+        """固定各家剩余额度；演练替身自己报的额度不算数。"""
+        patch = mock.patch.object(self.eng.gov, "left", side_effect=lambda b: left.get(b, 90))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def roles(self, run):
+        return [(s["role"], s["body"]) for s in run["steps"]]
+
+    def test_plenty_of_quota_changes_nothing(self):
+        self.quota()
+        run = self.wait(self.build(), "ready")
+        self.assertEqual(sum(r == "draft" for r, _ in self.roles(run)), 2)
+        self.assertFalse(any(r == "saver" for r, _ in self.roles(run)))
+
+    def test_low_quota_takes_fewer_steps_and_says_so(self):
+        self.quota(gpt=20, gemini=20)
+        run = self.wait(self.build(), "ready")
+        got = self.roles(run)
+        self.assertFalse(any(r in ("draft", "scout") for r, _ in got))
+        self.assertIn("只出一版方案", next(s["text"] for s in run["steps"] if s["role"] == "saver"))
+        self.assertEqual({b for r, b in got if r == "review"}, {"gpt"})  # 再省也要有人审，但只留一席
+        self.assertEqual(run["verdict"], "pass")
+
+    def test_low_reviewer_rests_when_another_can_review(self):
+        self.quota(gemini=20)
+        run = self.wait(self.build(), "ready")
+        self.assertEqual({b for r, b in self.roles(run) if r == "review"}, {"gpt"})
+
+    def test_work_goes_to_whoever_has_more_left(self):
+        self.quota(claude=10)
+        run = self.wait(self.build(), "ready")  # GPT 充足，所以不用问
+        self.assertEqual(run["builder"], "gpt")
+
+    def test_asks_before_running_dry_then_continues(self):
+        self.quota(claude=10, gpt=11, gemini=12)
+        rid = self.build()
+        run = self.wait(rid, "waiting_quota")
+        self.assertIn("只剩 10%", run["turns"][-1]["ask"])
+        self.assertFalse(any(r in ("plan", "build") for r, _ in self.roles(run)))
+        self.eng.go_on(rid)
+        self.assertEqual(self.wait(rid, "ready")["verdict"], "pass")  # 同一个原因只问一次
+        with self.assertRaises(Stop):
+            self.eng.go_on(rid)
+
+    def test_can_stop_at_the_question(self):
+        self.quota(claude=10, gpt=10, gemini=10)
+        rid = self.build()
+        self.wait(rid, "waiting_quota")
+        self.eng.cancel(rid)
+        end = time.time() + 20
+        while self.eng.get(rid)["status"] == "waiting_quota" and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(self.eng.get(rid)["turns"][-1]["status"], "cancelled")
+
+    def routed(self, size, text="把按钮改成橙色", **options):
+        choice = {"action": "build", "target": "", "who": "claude", "size": size, "reason": ""}
+        self.quota()
+        with mock.patch.object(self.eng, "_deepseek", return_value=choice):
+            return self.wait(self.eng.create("auto", text, str(self.repo), {"approve_plan": False, **options})["id"], "ready")
+
+    def models(self, run, role):
+        return [s.get("model") for s in run["steps"] if s["role"] == role]
+
+    def test_simple_task_is_written_by_the_light_model_but_reviewed_by_strong_ones(self):
+        run = self.routed("light")
+        self.assertEqual(self.models(run, "plan"), ["claude-sonnet-5-6"])
+        self.assertEqual(self.models(run, "build"), ["claude-sonnet-5-6", "claude-opus-5-6"])  # 返工换回强模型
+        self.assertNotIn("gpt-6-luna", self.models(run, "review"))
+        self.assertFalse(self.models(run, "draft"))
+
+    def test_normal_task_and_named_model_are_left_alone(self):
+        self.assertEqual(set(self.models(self.routed("normal"), "build")), {"claude-opus-5-6"})
+        run = self.routed("light", body="claude", model="claude-fable-5-2")
+        self.assertEqual(set(self.models(run, "build")), {"claude-fable-5-2"})
+
+    def test_light_models_can_be_switched_off(self):
+        self.app.config.update({"workflow": {"auto_light": False}})
+        self.assertEqual(set(self.models(self.routed("light"), "build")), {"claude-opus-5-6"})
+
+    def test_one_task_cannot_eat_too_much(self):
+        spent = {"claude": 95}
+        patch = mock.patch.object(self.eng.gov, "left", side_effect=lambda b: spent.get(b, 90))
+        patch.start()
+        self.addCleanup(patch.stop)
+        real = self.eng._drafts
+
+        def costly(*a):
+            spent["claude"] = 50
+            return real(*a)
+
+        with mock.patch.object(self.eng, "_drafts", side_effect=costly):
+            rid = self.build()
+            run = self.wait(rid, "waiting_quota")
+            self.assertIn("已经用掉 Claude 45%", run["turns"][-1]["ask"])
+            self.eng.go_on(rid)
+            self.wait(rid, "ready")
+
+    def test_small_jobs_use_the_cheap_model_unless_named(self):
+        self.quota(claude=20, gpt=20, gemini=20)
+        run = self.wait(self.eng.create("solo", "你好呀")["id"], "idle")
+        self.assertEqual(run["steps"][-1]["model"], "claude-sonnet-5-6")
+        run = self.wait(self.eng.create("solo", "你好呀", options={"body": "claude"})["id"], "idle")
+        self.assertEqual(run["steps"][-1]["model"], "claude-opus-5-6")
+
+    def test_council_leaves_out_the_one_running_dry(self):
+        self.quota(gemini=8)
+        run = self.wait(self.eng.create("council", "哪个好")["id"], "idle")
+        self.assertEqual({b for r, b in self.roles(run) if r == "answer"}, {"claude", "gpt"})
+
+    def test_unknown_quota_and_switch_off_mean_normal(self):
+        self.quota(claude=None)
+        self.assertEqual(self.eng.gov.level("claude"), 0)
+        self.quota(claude=3)
+        self.assertEqual(self.eng.gov.level("claude"), 2)
+        self.app.config.update({"saver": {"on": False}})
+        self.assertEqual(self.eng.gov.level("claude"), 0)
+        with self.assertRaises(ValueError):
+            self.app.config.update({"saver": {"low_pct": 10, "ask_pct": 20}})
+
+
 class Updates(Base):
     BODY = b"installer" * 1000
 

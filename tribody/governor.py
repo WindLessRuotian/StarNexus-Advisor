@@ -83,6 +83,18 @@ class Governor:
         live = [q["left_pct"] for q in st["quota"] if not (q.get("resets_at") and q["resets_at"] < now)]
         return min(live) if live else None
 
+    def left(self, name: str) -> float | None:
+        """最紧的一个窗口还剩百分之几；不知道就是 None。"""
+        with self._lock:
+            return self._tightest(self._state[name])
+
+    def level(self, name: str) -> int:
+        """0 正常，1 偏低，2 快到底。查不到额度时按正常算，靠用完后的冷却兜底。"""
+        saver, left = self.config.get()["saver"], self.left(name)
+        if not saver["on"] or left is None:
+            return 0
+        return 2 if left < saver["ask_pct"] else 1 if left < saver["low_pct"] else 0
+
     def blocked(self, name: str) -> tuple[str, str] | None:
         """返回 (状态, 原因)；可以派活时返回 None。"""
         cfg = self.config.get()["bodies"][name]
@@ -149,7 +161,7 @@ class Governor:
                 st = dict(self._state[name])
             out.append({
                 "id": name, "label": LABELS[name], "state": why[0] if why else "ready", "reason": why[1] if why else "",
-                "verified": st["login"] is True, "busy": st["busy"], "cool_until": st["cool_until"] if st["cool_until"] > now else 0,
+                "verified": st["login"] is True, "level": self.level(name), "busy": st["busy"], "cool_until": st["cool_until"] if st["cool_until"] > now else 0,
                 "quota": [q for q in st["quota"] if not (q.get("resets_at") and q["resets_at"] < now)],
                 "quota_at": st["quota_at"], **self.store.usage(name, now - WINDOW_5H),
             })

@@ -136,7 +136,7 @@ class DeepSeek:
         """出任何问题都返回带原因的 Answer，由调用方换回 Claude。"""
         start = time.monotonic()
         body = {"model": MODEL, "messages": [{"role": "user", "content": prompt + "\n\n只输出 JSON，例如："
-                                              '{"action": "chat", "target": "", "who": "claude", "reason": "在提问"}'}],
+                                              '{"action": "chat", "target": "", "who": "claude", "size": "normal", "reason": "在提问"}'}],
                 "response_format": {"type": "json_object"}, "thinking": {"type": "disabled"}, "max_tokens": 300}
         out = Answer(status="error")
         try:
@@ -148,7 +148,7 @@ class DeepSeek:
             data = json.loads(reply["choices"][0]["message"]["content"])
             if not isinstance(data, dict) or data.get("action") not in ACTIONS:
                 raise ValueError("没有按格式回答")
-            out.data = {"action": data["action"], "target": str(data.get("target") or ""), "who": str(data.get("who") or "").lower(), "reason": str(data.get("reason") or "")[:60]}
+            out.data = {"action": data["action"], "target": str(data.get("target") or ""), "who": str(data.get("who") or "").lower(), "size": "light" if data.get("size") == "light" else "normal", "reason": str(data.get("reason") or "")[:60]}
             out.status, self.note = "ok", ""
         except urllib.error.HTTPError as exc:
             exc.close()

@@ -219,6 +219,8 @@ class App:
                 eng.rate(run_id, str(body.get("turn", "")), str(body.get("rating", "")))
             elif action == "unqueue":
                 eng.unqueue(run_id, str(body.get("message", "")))
+            elif action == "go-on":
+                eng.go_on(run_id)
             elif action == "fork":
                 return eng.fork(run_id)
             elif action in ("cancel", "apply", "branch", "discard", "delete", "flush"):

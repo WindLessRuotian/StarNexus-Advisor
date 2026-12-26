@@ -28,7 +28,8 @@ from .store import Store
 from .viewer import Viewer
 
 MODES = ("auto", "solo", "council", "build")
-LIVE = ("running", "waiting_plan")
+LIVE = ("running", "waiting_plan", "waiting_quota")
+SMALL = ("answer", "scout", "synth", "route")  # 小活：额度偏低时可以用省的型号
 SERIOUS = ("blocker", "major")
 TAIL = 6000
 ERRORS = {"quota": "额度用完", "auth": "需要登录", "missing": "未安装", "hang": "卡住", "timeout": "超时", "error": "出错"}
@@ -276,7 +277,7 @@ class Engine:
             msg = self._message(mode, text, run["workspace"], options, files)
             if run["status"] == "waiting_plan":
                 self._answer_plan(run, "revise", prompts.with_files(msg["prompt"], msg["files"]), msg["text"])
-            elif run["status"] == "running":
+            elif run["status"] in LIVE:
                 run["queue"].append(msg)
                 self._touch(run)
             else:
@@ -298,7 +299,8 @@ class Engine:
         """开始一轮。调用者持有锁。"""
         now = time.time()
         turn = {**msg, "asked": msg["mode"], "open": "", "need": "", "created": "", "at": now, "ended": None, "status": "running", "steps": [], "result": "", "error": "", "verdict": None,
-                "changed": [], "open": [], "outcome": None, "branch": None, "patch": None, "sources": {}, "rating": None, "lead": None, "notes": []}
+                "changed": [], "open": [], "outcome": None, "branch": None, "patch": None, "sources": {}, "rating": None, "lead": None, "notes": [],
+                "quota_from": {b: self.gov.left(b) for b in LABELS}, "asked_for": [], "light": False}
         run["turns"].append(turn)
         run.update(status="running", updated=now)
         self._cancel[run["id"]] = threading.Event()
@@ -363,6 +365,60 @@ class Engine:
             if not approve and not note.strip():
                 raise Stop("写一下希望计划怎么改")
             self._answer_plan(run, "approve" if approve else "revise", note.strip())
+
+    def go_on(self, run_id: str) -> None:
+        """额度提醒后，用户选择继续。"""
+        with self._lock:
+            run = self._run(run_id)
+            if run["status"] != "waiting_quota":
+                raise Stop("现在没有等你决定的额度提醒")
+            run["status"] = run["turns"][-1]["status"] = "running"
+            self._decide[run_id].put(("go", ""))
+        self._touch(run)
+
+    # —— 省额 ——
+    def _spread(self, chain: list[str], keep: int = 0) -> list[str]:
+        """额度多的排前面，同一档保持原来的顺序；前 keep 个是用户点名的，不动。"""
+        return chain[:keep] + sorted(chain[keep:], key=self.gov.level)
+
+    def _cheap(self, turn: dict[str, Any], role: str, name: str, strong: bool) -> bool:
+        """这一步要不要用省的型号：额度偏低时的小活，或者整个任务就很简单。"""
+        if strong or (turn["options"]["chosen"] and name == turn["options"]["body"]):
+            return False  # 用户点名的那家，用户选什么就是什么
+        light = turn["light"] and role in ("answer", "scout", "plan", "build")  # 审查始终用强的
+        return light or (role in SMALL and self.gov.level(name) > 0)
+
+    def _saving(self, run: dict[str, Any], done: list[str]) -> None:
+        """少做了什么要让用户看得见。"""
+        if done:
+            self._end(run, self._step(run, "saver", "省额"), "done", "\n".join(f"- {x}" for x in done))
+
+    def _gate(self, run: dict[str, Any], turn: dict[str, Any], chain: list[str]) -> None:
+        """要花大额度之前：接手的人快到底了，或者这个任务已经用掉太多，就停下来问。每种原因每家只问一次。"""
+        saver = self.config.get()["saver"]
+        who = next((b for b in chain if not self.gov.blocked(b)), None)
+        if not saver["on"]:
+            return
+        why, keys = [], []
+        if who and self.gov.level(who) == 2:
+            keys.append(f"low:{who}")
+            why.append(f"接下来由 {LABELS[who]} 来做，它的额度只剩 {self.gov.left(who):g}%。")
+        for b in LABELS:
+            start, now = turn["quota_from"].get(b), self.gov.left(b)
+            if start is not None and now is not None and saver["task_pct"] and start - now >= saver["task_pct"]:
+                keys.append(f"task:{b}")
+                why.append(f"这个任务已经用掉 {LABELS[b]} {start - now:g}% 的额度，还剩 {now:g}%。")
+        fresh = [w for w, k in zip(why, keys) if k not in turn["asked_for"]]
+        if not fresh:
+            return
+        with self._lock:
+            turn["asked_for"] += keys
+            turn["ask"] = "\n".join(fresh)
+            run["status"] = turn["status"] = "waiting_quota"
+        self._touch(run)
+        self._decide[run["id"]].get()
+        if self._cancel[run["id"]].is_set():
+            raise Cancelled
 
     def _pending(self, run_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
         run = self._run(run_id)
@@ -494,7 +550,7 @@ class Engine:
     # —— 派活 ——
     def _ask(self, run: dict[str, Any], step: dict[str, Any], role: str, chain: list[str], prompt: str, cwd: Path, *,
              write: bool = False, schema: dict | None = None, resume: bool = False,
-             shots: list[dict[str, str]] | None = None, quick: bool = False) -> Result | None:
+             shots: list[dict[str, str]] | None = None, quick: bool = False, strong: bool = False) -> Result | None:
         """按顺序找人；一个失败就记下原因换下一个。全都不行时返回 None。"""
         turn, cancel = run["turns"][-1], self._cancel[run["id"]]
         cfg = self._config(turn["options"])
@@ -526,6 +582,8 @@ class Engine:
                 text = prompts.with_history(prompt, history)
             if quick:
                 models.quick(cfg, name)
+            elif self._cheap(turn, role, name, strong):
+                models.thrift(cfg, name)
             body: Body = make(name, cfg)
             files = [Path(f["path"]) for t in run["turns"] for f in t["files"]] + [Path(s["path"]) for s in shots or []]
             body.folders = list(dict.fromkeys(p.parent for p in files if p.is_file()))
@@ -584,7 +642,7 @@ class Engine:
         empty.mkdir(parents=True, exist_ok=True)
         prompt = prompts.route(turn["prompt"], run["workspace"], pages, bool(run["tree"]), self._history(run["turns"][:-1])[-3000:],
                                [f["name"] for f in turn["files"]])
-        res = self._ask(run, step, "route", self.config.get()["roles"]["route"], prompt, empty, schema=prompts.ROUTE_SCHEMA, quick=True)
+        res = self._ask(run, step, "route", self._spread(self.config.get()["roles"]["route"]), prompt, empty, schema=prompts.ROUTE_SCHEMA, quick=True)
         return self._follow(run, turn, step, res.data if res else None, pages)
 
     def _deepseek(self, run: dict[str, Any], turn: dict[str, Any], step: dict[str, Any], pages: list[str]) -> dict | None:
@@ -624,6 +682,8 @@ class Engine:
             # 顾问不接日常问题，本该给它的交给中枢。
             turn["options"]["body"] = flow["roles"]["answer"][0] if choice["who"] == flow["workflow"]["advisor"] else choice["who"]
         turn["mode"] = action if action in ("build", "council") else "solo"
+        # 会审是特意要几家认真讨论，不降级。
+        turn["light"] = choice.get("size") == "light" and action != "council" and self.config.get()["workflow"]["auto_light"]
         self._touch(run)
         return {"build": self._build, "council": self._council, "solo": self._solo}[turn["mode"]](run, turn)
 
@@ -659,9 +719,21 @@ class Engine:
         history = self._history(run["turns"][:-1])
         lead = [opts["body"]] if opts["chosen"] else []  # 用户点名的排最前，否则按角色顺序
 
+        keep, cut = len(lead), []
+        self._gate(run, turn, self._spread([*lead, *roles["build"]], keep))
+        if turn["light"] and not opts["chosen"]:
+            cut.append("任务简单，写代码用轻量模型，只出一版方案，不侦察。审查仍用强模型；审出严重问题时，返工也换回强模型。")
+        simple = turn["light"]
+        planners = [b for b in self.config.get()["workflow"]["planners"] if self.gov.level(b)]
+        if opts["dual_plan"] and planners and not simple:
+            cut.append(f"{'、'.join(LABELS[b] for b in planners)} 额度偏低，只出一版方案，不再两家各写一版。")
+        if opts["use_scout"] and self.gov.level(roles["scout"][0]) and not simple:
+            cut.append(f"{LABELS[roles['scout'][0]]} 额度偏低，跳过侦察，由规划者自己看代码。")
+        self._saving(run, cut)
+
         scouting = ""
         listing = gitops.git(tree, "ls-files").splitlines()
-        if opts["use_scout"] and listing:  # 空项目没什么可侦察的
+        if opts["use_scout"] and not simple and listing and not self.gov.level(roles["scout"][0]):  # 空项目没什么可侦察的
             step = self._step(run, "scout", "侦察")
             res = self._ask(run, step, "scout", roles["scout"], prompts.with_history(prompts.scout(task, "\n".join(listing[:300])), history), cwd)
             gitops.restore(tree, base)
@@ -671,13 +743,13 @@ class Engine:
         feedback: list[str] = []
         notes: list[str] = []
         while True:
-            drafts = self._drafts(run, task, scouting, history, cwd) if opts["dual_plan"] and not feedback else []
+            drafts = self._drafts(run, task, scouting, history, cwd) if opts["dual_plan"] and not simple and not planners and not feedback else []
             step = self._step(run, "plan", "合并方案" if drafts else "计划" if not feedback else f"计划（第 {len(feedback) + 1} 版）")
             if drafts:
                 prompt, schema = prompts.merge_plan(task, scouting, opts["check"], drafts), prompts.MERGED_SCHEMA
             else:
                 prompt, schema = prompts.plan(task, scouting, opts["check"], feedback, run["plan"]), prompts.PLAN_SCHEMA
-            res = self._ask(run, step, "plan", [*lead, *roles["plan"]], prompts.with_history(prompt, history), cwd, schema=schema)
+            res = self._ask(run, step, "plan", self._spread([*lead, *roles["plan"]], keep), prompts.with_history(prompt, history), cwd, schema=schema)
             gitops.restore(tree, base)
             if not res:
                 raise Stop("没有可用的规划者。" + self._why(step))
@@ -699,9 +771,11 @@ class Engine:
                 break
             feedback.append(note)
 
+        chain = self._spread([*lead, *roles["build"]], keep)
+        self._gate(run, turn, chain)
         step = self._step(run, "build", "动手")
         prompt = prompts.with_history(prompts.build(task, run["plan"], notes, opts["check"]), history)
-        res = self._ask(run, step, "build", [*lead, *roles["build"]], prompt, cwd, write=True)
+        res = self._ask(run, step, "build", chain, prompt, cwd, write=True)
         if not res:
             raise Stop("没有可用的主笔。" + self._why(step))
         self._commit(run, turn, step, res)
@@ -741,9 +815,10 @@ class Engine:
         self._end(run, step, "done", res.text)
 
     def _fix(self, run: dict[str, Any], turn: dict[str, Any], problems: str, feedback: str = "") -> str:
-        step = self._step(run, "build", "返工" if problems else "继续改")
         chain = [*([run["builder"]] if run["builder"] else []), *self.config.get()["roles"]["build"]]
-        res = self._ask(run, step, "build", chain, prompts.fix(run["task"], run["plan"], problems, feedback), self._cwd(run), write=True, resume=True)
+        self._gate(run, turn, chain)
+        step = self._step(run, "build", "返工" if problems else "继续改")
+        res = self._ask(run, step, "build", chain, prompts.fix(run["task"], run["plan"], problems, feedback), self._cwd(run), write=True, resume=True, strong=bool(problems))
         if not res:
             raise Stop("没有可用的主笔来返工。" + self._why(step))
         self._commit(run, turn, step, res)
@@ -843,6 +918,13 @@ class Engine:
         diff, result = gitops.diff_text(tree, run["base"]), f"{checks['why']}\n{checks['output'][-2000:]}" if checks else ""
         panel = list(dict.fromkeys(cfg["workflow"]["review_panel"]))
         writer = run["builder"]
+        # 审查不能没有，但额度偏低的那席先歇着；都偏低就只留额度最多的一席。
+        able = [b for b in panel if b != writer and not self.gov.blocked(b)]
+        fit = [b for b in able if not self.gov.level(b)] or self._spread(able)[:1]
+        rest = [b for b in panel if self.gov.level(b) and b not in fit]
+        if rest and fit:
+            self._saving(run, [f"{'、'.join(LABELS[b] for b in rest)} 额度偏低，这次由 {'、'.join(LABELS[b] for b in fit)} 审查。"])
+            panel = fit
         viewer = "gemini" if "gemini" in panel else next(iter(panel), "")  # 看图的那一席
         others = sorted((b for b in cfg["roles"]["review"] if b not in panel), key=lambda b: b == writer)
 
@@ -874,6 +956,14 @@ class Engine:
 
     def _council(self, run: dict[str, Any], turn: dict[str, Any]) -> None:
         cwd, question = self._cwd(run), prompts.with_files(turn["prompt"], turn["files"])
+        seats = [b for b in LABELS if not self.gov.blocked(b)]
+        fit = [b for b in seats if self.gov.level(b) < 2]
+        if len(fit) >= 2:  # 够两家就能会审，快到底的歇着
+            self._saving(run, [f"{'、'.join(LABELS[b] for b in seats if b not in fit)} 快到底了，这次不参加会审。"] if len(fit) < len(seats) else [])
+        else:
+            self._gate(run, turn, self._spread(seats)[::-1])
+            fit = seats
+        fit += [b for b in LABELS if b not in seats]  # 用不了的也列出来，说明为什么缺席
         prompt = prompts.with_history(prompts.answer(question, bool(run["workspace"])), self._history(run["turns"][:-1]))
 
         def one(name: str) -> tuple[str, str] | None:
@@ -883,7 +973,7 @@ class Engine:
             return (name, res.text) if res else None
 
         with ThreadPoolExecutor(max_workers=3) as pool:
-            got = [a for a in pool.map(one, list(LABELS)) if a]
+            got = [a for a in pool.map(one, fit) if a]
         self._guard_tree(run)
         if not got:
             raise Stop("三家都不可用，没法会审。")
@@ -894,7 +984,7 @@ class Engine:
             turn.update(verdict="alone", result=got[0][1], lead=got[0][0])
             return
         step = self._step(run, "synth", "综合")
-        res = self._ask(run, step, "synth", [*([turn["options"]["body"]] if turn["options"]["chosen"] else []), *self.config.get()["roles"]["synth"]],
+        res = self._ask(run, step, "synth", [*([turn["options"]["body"]] if turn["options"]["chosen"] else []), *self._spread(self.config.get()["roles"]["synth"])],
                         prompts.synth(question, [(tag, text) for tag, (_, text) in tagged]), cwd)
         if not res:
             raise Stop("没有人能做综合，各自的回答仍可查看。" + self._why(step))
@@ -905,7 +995,7 @@ class Engine:
         step = self._step(run, "answer", "回答")
         question = prompts.with_files(turn["prompt"], turn["files"])
         # 用户点名的就只问那家；自动选的人不在，就换别家。
-        chain = [turn["options"]["body"]] + ([] if turn["options"]["chosen"] else self.config.get()["roles"]["answer"])
+        chain = [turn["options"]["body"]] if turn["options"]["chosen"] else self._spread([turn["options"]["body"], *self.config.get()["roles"]["answer"]])
         res = self._ask(run, step, "answer", chain, prompts.answer(question, bool(run["workspace"])), self._cwd(run), resume=True)
         self._guard_tree(run)
         if not res:
