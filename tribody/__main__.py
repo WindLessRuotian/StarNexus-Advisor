@@ -118,7 +118,7 @@ def main() -> int:
     if args.command == "doctor":
         return doctor(args.advisor)
 
-    from . import desktop, server  # 延后导入，doctor 不需要它们
+    from . import desktop, server, update  # 延后导入，doctor 不需要它们
 
     port = args.port or (8778 if args.demo else 8779 if args.advisor else 8777)
     data, overrides = demo_setup() if args.demo else advisor_setup() if args.advisor else (data_dir(), {})
@@ -130,6 +130,8 @@ def main() -> int:
             print(f"已经在运行：{url}")
         return 0
     try:
+        if FROZEN and not args.demo:
+            update.backup(data)
         app = server.App(data, args.demo, overrides, ADVISOR if args.advisor else None)
         srv = server.start(app, port)
     except OSError as exc:

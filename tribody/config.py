@@ -91,6 +91,8 @@ DEFAULTS: dict[str, Any] = {
     },
     # 默认不把 API key 传给 CLI，避免绕过订阅、悄悄按量计费。
     "pass_api_keys": False,
+    # 安装版每 6 小时看一次有没有新版本。
+    "update_check": True,
     "projects": {},
 }
 
@@ -142,6 +144,8 @@ def _int(value: Any, low: int, high: int, name: str) -> int:
 
 
 def validate(cfg: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(cfg["update_check"], bool):
+        raise ValueError("自动检查更新必须是开或关")
     for name in BODIES:
         body = cfg["bodies"][name]
         for key in ("enabled", "allow_commands"):

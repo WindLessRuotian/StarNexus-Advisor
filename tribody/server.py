@@ -16,9 +16,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import __version__, desktop, gitops, models, preview, shots
 from .bodies import IMAGES, make
-from .config import BODIES, ROOT, Config
+from .config import BODIES, FROZEN, ROOT, Config
 from .engine import Engine, Stop
 from .governor import Governor
+from .update import Updater
 from .setup import Setup, refresh_path
 from .store import Store
 from .viewer import CannotShow, inside, tree
@@ -40,6 +41,8 @@ class App:
         self.preview = preview.Preview(self._folder)
         self.engine.shoot = self._shooter
         self.setup = Setup(self.config, self.gov, self.detect, self.store.bump, demo)
+        self.updater = Updater(self.config, self.store.bump, data / "updates", FROZEN and not demo)
+        self.closing = False  # 要装新版了，让后台尽快退出
         self.token = secrets.token_urlsafe(24)
         self._seen = time.monotonic()
 
@@ -111,13 +114,16 @@ class App:
         found.sort(key=lambda p: not any(c == p or c.endswith("/" + p) for c in changed))  # 刚改过的排最前
         return {"origin": self.preview.origin(run_id), "pages": found, "copy": bool(run["tree"])}
 
+    def busy(self) -> bool:
+        return any(r["status"] == "running" for r in self.engine.summaries())
+
     def in_use(self) -> bool:
         """界面每 20 秒内必来取一次数据；45 秒没来就当窗口已经关了。"""
-        return time.monotonic() - self._seen < 45 or any(r["status"] == "running" for r in self.engine.summaries())
+        return not self.closing and time.monotonic() - self._seen < 45 or self.busy()
 
     def state(self) -> dict[str, Any]:
         return {"rev": self.store.rev, "demo": self.demo, "edition": self.edition, "version": __version__,
-                "config": self.config.get(), "bodies": self.gov.view(), "setup": self.setup.view(), "runs": self.engine.summaries(),
+                "config": self.config.get(), "bodies": self.gov.view(), "setup": self.setup.view(), "update": self.updater.view(), "runs": self.engine.summaries(),
                 "models": self.store.kv_get("models") or {}, "skills": self.engine.skills.all(),
                 "deepseek": {"key": self.engine.deepseek.has_key(), "note": self.engine.deepseek.note,
                              "balance": self.engine.deepseek.balance, "balance_at": self.engine.deepseek.balance_at}}
@@ -144,6 +150,7 @@ class App:
         """界面开着时每 5 分钟更新一次；没人看就不查。"""
         while True:
             time.sleep(300)
+            self.updater.tick()
             if self.in_use():
                 self.refresh_quota(240)
 
@@ -262,6 +269,19 @@ class App:
                 self.gov.wake(path[1])
                 self.detect()
                 return self.state()
+        if len(path) == 2 and path[0] == "update":
+            if path[1] == "check":
+                self.updater.check()
+            elif path[1] == "download":
+                self.updater.download()
+            elif path[1] == "install":
+                if self.busy():
+                    raise Stop("还有任务在跑，等它做完再更新")
+                self.updater.install()
+                self.closing = True
+            else:
+                raise KeyError
+            return self.state()
         if len(path) == 3 and path[0] == "setup":
             if path[2] == "cancel":
                 self.setup.cancel(path[1])
@@ -395,5 +415,6 @@ def start(app: App, port: int) -> ThreadingHTTPServer:
     server = make_server(app, port)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     threading.Thread(target=app.detect, daemon=True).start()
+    threading.Thread(target=app.updater.tick, daemon=True).start()
     threading.Thread(target=app.keep_fresh, daemon=True).start()
     return server

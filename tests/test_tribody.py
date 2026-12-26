@@ -1,11 +1,14 @@
 """用替身 CLI 走真实的进程、git 和 HTTP 路径；不联网，不调用模型。"""
 
+import hashlib
 import http.client
 import http.server
+import io
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -19,7 +22,7 @@ from unittest import mock
 
 from tribody import desktop, gitops, intent, prompts, router, shots, viewer
 from tribody.bodies import make, parse_reset, tool_line, Body, Claude, Codex, Gemini, Result, classify, demo_command, extract_json
-from tribody import setup
+from tribody import setup, update
 from tribody.process import NO_WINDOW
 from tribody.config import ADVISOR, BODIES, DEFAULTS, Config
 from tribody.engine import Stop
@@ -790,6 +793,98 @@ class ClaudeQuota(Base):
                 time.sleep(0.05)
             self.assertEqual(read.call_count, 1)
         self.assertEqual([q["left_pct"] for q in self.app.gov._state["claude"]["quota"]], [70, 88])
+
+
+class Updates(Base):
+    BODY = b"installer" * 1000
+
+    def release(self, version="0.7.10", **asset):
+        name = f"{update.NAME}-Setup-{version}.exe"
+        return {"tag_name": "v" + version, "assets": [{"name": name, "size": len(self.BODY), "digest": "sha256:" + hashlib.sha256(self.BODY).hexdigest(),
+                                                       "browser_download_url": f"https://github.com/{update.REPO}/releases/download/v{version}/{name}", **asset}]}
+
+    def updater(self, current="0.7.9", release=None):
+        u = update.Updater(self.app.config, mock.Mock(), self.tmp / "updates", True, current)
+        with mock.patch.object(update, "_open", return_value=io.BytesIO(json.dumps(release or self.release()).encode())):
+            u.check()
+        return u
+
+    def fetch(self, u, body):
+        with mock.patch.object(update, "_open", return_value=io.BytesIO(body)):
+            u.download()
+            end = time.time() + 10
+            while u.percent is not None and time.time() < end:
+                time.sleep(0.02)
+        return u.view()
+
+    def test_compares_versions_as_numbers(self):
+        self.assertEqual(self.updater().view()["latest"], "0.7.10")
+        self.assertEqual(self.updater("0.7.10").view()["latest"], "")
+        self.assertEqual(self.updater("0.8.0").view()["latest"], "")
+
+    def test_ignores_releases_it_cannot_verify(self):
+        for bad in ({"digest": None}, {"browser_download_url": "https://example.com/x.exe"}, {"name": "other.exe"}):
+            self.assertEqual(self.updater(release=self.release(**bad)).view()["latest"], "")
+
+    def test_failure_is_reported_not_treated_as_up_to_date(self):
+        u = update.Updater(self.app.config, mock.Mock(), self.tmp / "updates", True, "0.7.9")
+        with mock.patch.object(update, "_open", side_effect=OSError):
+            u.check()
+        self.assertIn("没查到", u.view()["error"])
+
+    def test_good_download_is_installed_silently_in_place(self):
+        u = self.updater()
+        with self.assertRaises(ValueError):
+            u.install()
+        self.assertTrue(self.fetch(u, self.BODY)["ready"])
+        with mock.patch.object(update.subprocess, "Popen") as run:
+            u.install()
+            self.assertEqual(run.call_args[0][0][1:], ["--updated", "/S", "--force-run"])
+            run.reset_mock()
+            u.ready.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                u.install()
+            run.assert_not_called()
+
+    def test_bad_or_partial_download_never_becomes_ready(self):
+        for body in (self.BODY[:-1], b"X" + self.BODY[1:], self.BODY + b"more"):
+            view = self.fetch(self.updater(), body)
+            self.assertEqual((view["ready"], "校验" in view["error"]), (False, True))
+            self.assertEqual(list((self.tmp / "updates").iterdir()), [])
+
+    def test_automatic_check_can_be_turned_off(self):
+        self.app.config.update({"update_check": False})
+        u = update.Updater(self.app.config, mock.Mock(), self.tmp / "updates", True, "0.7.1")
+        with mock.patch.object(u, "check") as check:
+            u.tick()
+            check.assert_not_called()
+            self.app.config.update({"update_check": True})
+            u.tick()
+            check.assert_called_once()
+
+    def test_never_updates_while_a_task_is_running(self):
+        with mock.patch.object(self.app, "busy", return_value=True), mock.patch.object(self.app.updater, "install") as run, self.assertRaises(Stop):
+            self.app.post(["update", "install"], {})
+        run.assert_not_called()
+
+    def test_backup_once_per_version_and_keeps_three(self):
+        data = self.tmp / "d"
+        data.mkdir()
+        db = sqlite3.connect(data / "tribody.db")
+        db.execute("create table t (x)")
+        db.execute("insert into t values (42)")
+        db.commit()
+        db.close()
+        (data / "config.json").write_text("{}", encoding="utf-8")
+        for i, stamp in enumerate(("1", "2", "3", "4", "5")):
+            with mock.patch.object(update.time, "strftime", return_value=stamp):
+                made = update.backup(data, f"0.7.{i}")
+            self.assertIsNone(update.backup(data, f"0.7.{i}"))
+        copy = sqlite3.connect(made / "tribody.db")
+        self.assertEqual(copy.execute("select x from t").fetchone(), (42,))
+        copy.close()
+        self.assertTrue((made / "config.json").exists() and (data / "tribody.db").exists())
+        self.assertEqual(sorted(p.name[0] for p in (data / "backup").iterdir()), ["3", "4", "5"])
 
 
 class Wizard(Base):

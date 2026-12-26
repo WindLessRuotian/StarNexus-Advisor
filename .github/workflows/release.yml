@@ -28,7 +28,7 @@ jobs:
       - name: 测试
         env:
           PYTHONUTF8: "1"
-        run: python -m unittest tests.test_tribody.Http tests.test_tribody.Adapters tests.test_tribody.Router tests.test_tribody.Wizard
+        run: python -m unittest tests.test_tribody.Http tests.test_tribody.Adapters tests.test_tribody.Router tests.test_tribody.Wizard tests.test_tribody.Updates
       - name: 打包
         shell: pwsh
         run: ./packaging/build.ps1 -Build ${{ github.run_number }}

@@ -167,8 +167,22 @@ function account() {
 const QUOTA = { "5h": "5 小时", weekly: "每周", "7 天": "每周" };
 const quotaName = (w) => { const [span, only] = w.split(" · "); return (QUOTA[span] || span) + (only ? `（仅 ${only}）` : ""); };
 const money = (d) => (d.balance.some((b) => +b.total) ? d.balance.filter((b) => +b.total) : d.balance.slice(0, 1)).map((b) => `${{ CNY: "¥", USD: "$" }[b.currency] || b.currency + " "}${b.total}`).join("、");
+function updateButton() {
+  const u = S.update, box = $("update"), busy = u.percent !== null;
+  box.hidden = !u.latest;
+  if (!u.latest) return;
+  box.disabled = busy;
+  box.title = u.error;
+  box.replaceChildren(h("i", { className: "dot" }), h("span", { className: "grow" }, busy ? `正在下载 ${u.latest}，${u.percent}%` : u.ready ? `重启并更新到 ${u.latest}` : u.error ? "下载失败，点这里重试" : `有新版 ${u.latest}，点这里下载`));
+  box.onclick = act(async () => {
+    if (!u.ready) { S = await api("update/download", {}); return updateButton(); }
+    if (!(await ask({ title: `更新到 ${u.latest}？`, text: "星枢会关闭，在后台装好新版，再自动打开，大约半分钟。对话、设置和资料库都会保留。", ok: "重启并更新" }))) return;
+    await api("update/install", {});
+    window.close();
+  });
+}
 function side() {
-  topbar(); nav(); list(); account();
+  topbar(); nav(); list(); account(); updateButton();
   $("demo").hidden = !S.demo;
   const waiting = S.runs.filter((r) => ["waiting_plan", "ready"].includes(r.status)).length;
   document.title = `${waiting ? `(${waiting}) ` : ""}星枢${S.edition ? " · " + S.edition : ""}`;
@@ -856,6 +870,8 @@ function settingsPage() {
       h("div", {}, h("p", { className: "small soft" }, "出方案的两家。各写一版，再由主笔合并并标出分歧；对话里选的主笔总会参与。"), S.bodies.map((b) => h("label", { className: "check" }, h("input", { type: "checkbox", checked: f.planners.includes(b.id), onchange: (e) => (f.planners = S.bodies.map((x) => x.id).filter((id) => (id === b.id ? e.target.checked : f.planners.includes(id)))) }), b.label))),
       h("p", { className: "small soft" }, "各步骤按顺序找人，前一个不可用就换下一个。对话里选的主笔总是排最前。"), h("div", { className: "two" }, Object.keys(roles).map(chain)), h("div", {}, tick(f, "approve_plan", "动手前先让我看计划"), tick(f, "use_scout", "请 Gemini 先侦察"), tick(f, "dual_plan", "两家各出一版方案")), h("div", { className: "two" }, num(f, "max_rounds", "审查不过时最多返工几轮"), num(f, "step_timeout_s", "单步最长多少秒"))),
     h("section", { className: "card" }, tick(f, "screenshots", "改动涉及网页时自动截图，交给 Gemini 看图审查"), h("p", { className: "small soft" }, "用系统自带的 Edge 在后台打开页面，截电脑和手机两种尺寸。")),
+    h("section", { className: "card" }, h("div", { className: "row" }, h("h3", {}, "更新"), h("span", { className: "grow small soft", role: "status" }, !S.update.enabled ? `${S.version}，从源码运行，不检查更新` : S.update.latest ? `现在是 ${S.version}，有新版 ${S.update.latest}` : S.update.error || (S.update.checked_at ? `${S.version}，已是最新版` : S.version)),
+      S.update.enabled && h("button", { onclick: act(async (e) => { const b = e.currentTarget; b.disabled = true; b.textContent = "正在检查……"; S = await api("update/check", {}); side(); settingsPage(); }) }, "检查更新")), tick(cfg, "update_check", "自动检查更新"), h("p", { className: "small soft" }, "每 6 小时到 GitHub 看一次有没有新版本，下载和安装都要你点了才做。换版本后第一次启动会先备份对话和设置。")),
     h("section", { className: "card" }, tick(cfg, "pass_api_keys", "把环境变量里的 API key 传给命令行"), h("p", { className: "small soft" }, "默认不传，避免绕过订阅按量计费。")),
     h("div", { className: "row", style: "margin-top:16px" }, h("button", { className: "primary", onclick: act(async () => { const { projects, ...rest } = cfg; for (const b of Object.values(rest.bodies)) delete b.command; S = await api("config", rest); store("picks", {}); side(); toast("已保存"); }) }, "保存")));
 }

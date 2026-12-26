@@ -198,3 +198,4 @@ main:has(.home) .head { border-color: transparent; position: relative; z-index: 
 /* 配置向导 */
 .num { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); font-size: 13px; } .wiz.ok .num { border-color: var(--good); color: var(--good); }
 .wiz > p { margin-top: 9px; } .tag { font-size: 12px; color: var(--soft); border: 1px solid var(--line); border-radius: 5px; padding: 0 6px; } .wizlog { margin-top: 10px; max-height: 120px; overflow: auto; font-size: 12.5px; white-space: pre-wrap; background: var(--bubble); padding: 8px 11px; border-radius: 8px; }
+#update { display: flex; align-items: center; gap: 9px; margin: 0 10px 10px; padding: 8px 12px; text-align: left; border-color: var(--good); } #update[hidden] { display: none; } #update .dot { --c: var(--good); }
