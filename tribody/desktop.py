@@ -5,10 +5,10 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 import webbrowser
 from pathlib import Path
 
+from .config import ROOT, helper
 from .process import NO_WINDOW
 
 SHELL = Path(__file__).resolve().parent.parent / "desktop"
@@ -74,18 +74,18 @@ def open_external(url: str) -> bool:
     return webbrowser.open(url)
 
 
-_PICK = """
-import sys, tkinter
-from tkinter import filedialog
-sys.stdout.reconfigure(encoding='utf-8')
-root = tkinter.Tk(); root.withdraw(); root.attributes('-topmost', True)
-print(filedialog.askdirectory(parent=root, title='选择项目文件夹', initialdir=sys.argv[1] or None, mustexist=True))
-"""
+def pick_window(initial: str) -> None:
+    import tkinter
+    from tkinter import filedialog
+    root = tkinter.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    print(filedialog.askdirectory(parent=root, title="选择项目文件夹", initialdir=initial or None, mustexist=True))
 
 
 def pick_folder(initial: str = "") -> str:
     # tkinter 必须在主线程运行，所以放进单独的进程。
-    proc = subprocess.run([sys.executable, "-X", "utf8", "-c", _PICK, initial], capture_output=True,
+    proc = subprocess.run(helper("pick-folder", initial), cwd=ROOT, capture_output=True,
                           text=True, encoding="utf-8", creationflags=NO_WINDOW)
     path = proc.stdout.strip()
     return str(Path(path)) if path else ""

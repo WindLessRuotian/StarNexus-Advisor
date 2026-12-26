@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,29 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 BODIES = ("claude", "gpt", "gemini")
 EDITION = "advisor"  # 填 advisor 时，不带参数启动就是顾问版
+FROZEN = bool(getattr(sys, "frozen", False))  # 打包成 exe 后为真
+
+
+def _home() -> Path:
+    """数据放哪：源码运行放项目里；装好的程序放用户目录，升级和卸载都不会动它。"""
+    if os.environ.get("TRIBODY_HOME"):
+        return Path(os.environ["TRIBODY_HOME"]).resolve()
+    if not FROZEN:
+        return ROOT
+    return Path(os.environ["LOCALAPPDATA"]) / ("StarNexus-Advisor" if EDITION == "advisor" else "StarNexus")
+
+
+HOME = _home()
+
+
+def helper(*args: str) -> list[str]:
+    """另起一个自己的进程做小事；源码运行时要在 ROOT 下启动。"""
+    if FROZEN:
+        return [sys.executable, *args]
+    exe = sys.executable
+    if exe.lower().endswith("pythonw.exe"):
+        exe = exe[:-5] + ".exe"
+    return [exe, "-X", "utf8", "-m", "tribody", *args]
 
 DEFAULTS: dict[str, Any] = {
     "bodies": {
@@ -81,7 +105,7 @@ ADVISOR: dict[str, Any] = {
 
 def data_dir() -> Path:
     override = os.environ.get("TRIBODY_DATA")
-    path = Path(override).resolve() if override else ROOT / "data"
+    path = Path(override).resolve() if override else HOME / "data"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

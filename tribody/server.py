@@ -19,6 +19,7 @@ from .bodies import IMAGES, make
 from .config import BODIES, ROOT, Config
 from .engine import Engine, Stop
 from .governor import Governor
+from .setup import Setup, refresh_path
 from .store import Store
 from .viewer import CannotShow, inside, tree
 
@@ -38,6 +39,7 @@ class App:
         self.engine = Engine(self.config, self.store, self.gov, data)
         self.preview = preview.Preview(self._folder)
         self.engine.shoot = self._shooter
+        self.setup = Setup(self.config, self.gov, self.detect, self.store.bump, demo)
         self.token = secrets.token_urlsafe(24)
         self._seen = time.monotonic()
 
@@ -115,12 +117,13 @@ class App:
 
     def state(self) -> dict[str, Any]:
         return {"rev": self.store.rev, "demo": self.demo, "edition": self.edition, "version": __version__,
-                "config": self.config.get(), "bodies": self.gov.view(), "runs": self.engine.summaries(),
+                "config": self.config.get(), "bodies": self.gov.view(), "setup": self.setup.view(), "runs": self.engine.summaries(),
                 "models": self.store.kv_get("models") or {}, "skills": self.engine.skills.all(),
                 "deepseek": {"key": self.engine.deepseek.has_key(), "note": self.engine.deepseek.note,
                              "balance": self.engine.deepseek.balance, "balance_at": self.engine.deepseek.balance_at}}
 
     def detect(self) -> None:
+        refresh_path()
         self.gov.detect()
         self.engine.deepseek.read_balance()
         self.store.kv_set("models", models.catalog(self.config.get()))
@@ -259,6 +262,12 @@ class App:
                 self.gov.wake(path[1])
                 self.detect()
                 return self.state()
+        if len(path) == 3 and path[0] == "setup":
+            if path[2] == "cancel":
+                self.setup.cancel(path[1])
+            else:
+                self.setup.start(path[1], path[2])
+            return self.state()
         if path == ["dictate"]:
             return {"ok": desktop.dictate()}
         if path == ["open-file"]:

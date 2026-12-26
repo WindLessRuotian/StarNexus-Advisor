@@ -72,6 +72,11 @@ class Governor:
 
         threading.Thread(target=go, daemon=True).start()
 
+    def facts(self, name: str) -> tuple[bool | None, bool | None]:
+        """（装了没有，登录了没有）；None 表示还不知道。"""
+        with self._lock:
+            return self._state[name]["installed"], self._state[name]["login"]
+
     @staticmethod
     def _tightest(st: dict[str, Any]) -> float | None:
         now = time.time()

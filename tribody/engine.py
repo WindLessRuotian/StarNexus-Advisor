@@ -18,7 +18,7 @@ from typing import Any
 
 from . import gitops, intent, models, preview, prompts
 from .bodies import IMAGES, LABELS, Body, Result, make
-from .config import Config, data_dir, validate
+from .config import FROZEN, Config, data_dir, validate
 from .governor import Governor
 from .documents import Library, keep
 from .process import run_stream
@@ -57,7 +57,7 @@ class Engine:
         self.viewer = Viewer(self.data / "cache")
         self.docs = Library(self.data / "library", store, self.viewer.office_pdf)
         # 自动新建的项目放在显眼的地方，别埋在 data 里。
-        self.works = self.data.parent / "作品" if self.data.name == "data" else self.data / "作品"
+        self.works = Path.home() / "Documents" / "星枢作品" if FROZEN else self.data.parent / "作品" if self.data.name == "data" else self.data / "作品"
         self._lock = threading.RLock()
         self._runs: dict[str, dict[str, Any]] = {}
         self._cancel: dict[str, threading.Event] = {}

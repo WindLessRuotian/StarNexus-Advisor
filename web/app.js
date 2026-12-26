@@ -16,10 +16,11 @@ const VERDICT = {
 };
 const OUTCOME = { applied: "已应用到项目，还没有提交 git", branched: "已存为分支", discarded: "已丢弃" };
 const SEV = { blocker: "必须改", major: "重要", minor: "次要" };
-const SETUP = {
-  claude: ["irm https://claude.ai/install.ps1 | iex", "运行 claude（用 npm 装的写成 claude.cmd），按提示登录你的订阅账号。"],
-  gpt: ["npm.cmd install -g @openai/codex", "运行 codex.cmd login，用 ChatGPT 账号登录。"],
-  gemini: ["irm https://antigravity.google/cli/install.ps1 | iex", "运行 agy，用 Google 账号登录。"],
+const TOOLS = {
+  git: ["Git", "用来隔离和撤销改动。安装时 Windows 会问你要不要允许，点“是”。"],
+  claude: ["Claude", "用你的 Claude 订阅账号登录。"],
+  gpt: ["GPT", "用你的 ChatGPT 账号登录。"],
+  gemini: ["Gemini", "用你的 Google 账号登录。"],
 };
 
 let S = null, run = null, seen = 0;           // 服务端状态、当前对话、已显示的版本
@@ -711,7 +712,6 @@ function routerCard() {
     d.key && h("div", { className: "row" }, h("button", { onclick: fill }, "更换 key"), h("button", { className: "plain danger", onclick: act(async () => { if (await ask({ title: "删除保存的 key？", text: "会从这台电脑上删掉，并换回 Claude 判断。DeepSeek 网站上的 key 不受影响。", ok: "删除", danger: true })) { S = await api("deepseek", { delete: true }); exam = null; pluginsPage(); } }) }, "删除 key")));
 }
 function pluginsPage() {
-  const copy = (t) => act(async () => { await navigator.clipboard.writeText(t); toast("已复制，去 PowerShell 里粘贴运行"); });
   const edit = (s) => act(async () => {
     const v = await ask({ title: s ? `编辑 /${s.name}` : "新建技能", text: s ? "" : "写一段常用的要求，以后在输入框里打 / 就能用。", ok: "保存", fields: [{ label: "名字", value: s?.name, hint: "例如 周报" }, { label: "内容", value: s?.text, rows: 7 }] });
     if (!v) return;
@@ -720,13 +720,43 @@ function pluginsPage() {
     pluginsPage();
   });
   page("模型与技能", "接入的模型，以及你自己的技能。", S.bodies.map((b) => {
-    const out = h("p", { className: "small soft", hidden: true }), [install, login] = SETUP[b.id];
+    const out = h("p", { className: "small soft", hidden: true });
     return h("section", { className: `card ${b.id}` }, h("div", { className: "row" }, h("i", { className: `dot ${b.state === "ready" ? "" : "off"}` }), h("h3", {}, b.label), h("span", { className: "soft small grow" }, stateText(b)),
       ["cooling", "login", "missing", "reserve"].includes(b.state) && h("button", { onclick: act(async () => { S = await api(`bodies/${b.id}/wake`, {}); render(); }) }, "重新检测"),
       h("button", { onclick: act(async () => { out.hidden = false; out.textContent = "正在发一句最短的话……"; const r = await api(`bodies/${b.id}/test`, {}); out.textContent = r.ok ? `通了，用时 ${r.seconds} 秒，回复：${r.text}` : `没通：${r.error}`; }) }, "试一句")), out,
-      b.state === "missing" && h("div", { className: "setup" }, "在 PowerShell 里安装：", h("code", {}, install), " ", h("button", { onclick: copy(install) }, "复制")), ["missing", "login"].includes(b.state) && h("p", { className: "setup" }, login));
-  }), routerCard(), h("div", { className: "row", style: "margin-top:28px" }, h("h3", { className: "grow" }, "技能"), h("button", { onclick: edit(null) }, "新建技能")),
+      ["missing", "login"].includes(b.state) && h("p", { className: "setup" }, "还不能用。 ", h("button", { onclick: () => go("#/setup") }, "打开配置向导")));
+  }), h("div", { className: "row", style: "margin-top:12px" }, h("button", { onclick: () => go("#/setup") }, "配置向导")), routerCard(), h("div", { className: "row", style: "margin-top:28px" }, h("h3", { className: "grow" }, "技能"), h("button", { onclick: edit(null) }, "新建技能")),
     S.skills.map((s) => h("section", { className: "card" }, h("div", { className: "row" }, h("b", { className: "grow" }, "/" + s.name), h("button", { onclick: edit(s) }, "编辑"), h("button", { className: "plain danger", onclick: act(async () => { if (await ask({ title: `删除 /${s.name}？`, ok: "删除", danger: true })) { S = await api("skills", { name: s.name, delete: true }); pluginsPage(); } }) }, "删除")), h("p", { className: "soft", style: "white-space:pre-wrap" }, s.text.trim()))));
+}
+// —— 配置向导 ——
+const toolReady = (t) => t.installed && t.login === true;
+function setupPage() {
+  const send = (t, action) => act(async () => { S = await api(`setup/${t.id}/${action}`, {}); setupPage(); });
+  const shared = S.config.bodies.claude.via === "agy", tools = S.setup, n = tools.filter(toolReady).length, d = S.deepseek, models = tools.filter((t) => t.id !== "git");
+  const finish = () => { localStorage.setupDone = 1; go("#/new"); };
+  const key = act(async () => {
+    const v = await ask({ title: "填写 DeepSeek 的 API key", text: "加密后只存在这台电脑上，填完后界面也看不到原文。保存后会用 10 道题试一下，全对才启用。", ok: "保存并试一下", fields: [{ label: "API key", hint: "sk-…", secret: true }] });
+    if (!v) return;
+    S = await api("deepseek", { key: v[0] });
+    toast("已保存，正在试……");
+    try { exam = await api("deepseek", { exam: true }); toast(exam.enabled ? "DeepSeek 已启用" : exam.error ? `没试成：${exam.error}` : `对了 ${exam.right}/${exam.total}，先不启用`); }
+    finally { S = await api("state"); if (route.page === "setup") setupPage(); }
+  });
+  const step = (t, i) => {
+    const [label, tip] = TOOLS[t.id], ok = toolReady(t), busy = t.phase, unknown = t.installed === null, title = t.id === "gemini" && shared ? "Gemini 和 Claude" : label;
+    const text = busy === "install" ? "正在安装，一般要一两分钟……" : busy === "login" ? "已打开登录窗口，请在浏览器里登录" : ok ? "已就绪" : unknown ? "正在检查……" : !t.installed ? "没有安装" : "已安装，还没登录";
+    return h("section", { className: `card wiz ${t.id}${ok ? " ok" : ""}` }, h("div", { className: "row" }, h("span", { className: "num" }, ok ? icon("check", 16) : i + 1), h("h3", {}, title), h("span", { className: "soft small grow", role: "status" }, text),
+      busy ? h("button", { onclick: send(t, "cancel") }, "取消") : !ok && !unknown && h("button", { className: "primary", onclick: send(t, t.installed ? "login" : "install") }, !t.installed ? "安装" : "去登录")),
+      !ok && h("p", { className: "small soft" }, t.id === "gemini" && shared ? "两家共用反重力，登录一次就行。用你的 Google 账号登录，Claude 的额度要付费的 Google AI Pro 才有。" : tip, !t.installed && !unknown ? ` 来源：${t.source}` : ""),
+      busy === "login" && h("p", { className: "setup small" }, "浏览器没有自动打开，或者网页给了你一串验证码，就看那个黑色窗口：里面有网址，验证码也粘贴在那里。"),
+      (busy === "install" || t.error) && t.log.length > 0 && h("pre", { className: "wizlog" }, t.log.join("\n")), t.error && h("p", { className: "small warn" }, t.error));
+  };
+  page("配置向导", `点按钮就行，不用敲命令。登录在各家官网完成，星枢看不到你的密码。${n}/${tools.length} 项就绪。`, tools.map(step),
+    h("section", { className: `card wiz deepseek${d.key ? " ok" : ""}` }, h("div", { className: "row" }, h("span", { className: "num" }, d.key ? icon("check", 16) : tools.length + 1), h("h3", {}, "DeepSeek"), h("span", { className: "tag" }, "可选"), h("span", { className: "soft small grow" }, d.key ? "已填写" : "不填也能用"),
+      !d.key && h("button", { onclick: act(() => api("open-url", { url: KEY_PAGE })) }, "获取 key"), !d.key && h("button", { onclick: key }, "填写 key")),
+      !d.key && h("p", { className: "small soft" }, `只用来更快地判断你想做什么。不填就由 ${shared ? "Gemini" : "Claude"} 判断，以后也能在“模型与技能”里填。`)),
+    h("div", { className: "row", style: "margin-top:20px" }, h("span", { className: "grow small soft" }, models.some(toolReady) ? "缺一两家也能用，任务会自动改派。" : "至少要有一家模型登录成功，才能开始。"),
+      h("button", { onclick: act(async () => { S = await api("detect", {}); setupPage(); }) }, "重新检测"), h("button", { className: models.some(toolReady) ? "primary" : "", onclick: finish }, models.some(toolReady) ? "开始使用" : "以后再说")));
 }
 // —— 面板 ——
 const skyCanvas = h("canvas", { className: "sky", title: "拖动旋转，滚轮缩放，双击复位" });
@@ -851,7 +881,7 @@ async function render() {
     if (route.id !== id) return;
     run = next;
   } else run = null;
-  const show = swap(() => { side(); return run ? chatPage() : (({ library: libraryPage, models: pluginsPage, settings: settingsPage })[route.page] || newPage)(); });
+  const show = swap(() => { side(); return run ? chatPage() : (({ library: libraryPage, models: pluginsPage, setup: setupPage, settings: settingsPage })[route.page] || newPage)(); });
   return was === "usage" ? sweep("sweep-out", show) : show();
 }
 addEventListener("hashchange", act(render));
@@ -874,7 +904,7 @@ async function sync() {
           const fresh = await api("runs/" + route.id);
           if (route.id === fresh.id && run) { run = fresh; drawChat(); }
         } else drawLines();
-      } else if (route.page === "usage") { if (!document.querySelector(".menu")) await usagePage(); } else if (route.page === "new") { drawLines(); dock.draw(); drawHome(); }
+      } else if (route.page === "setup") setupPage(); else if (route.page === "usage") { if (!document.querySelector(".menu")) await usagePage(); } else if (route.page === "new") { drawLines(); dock.draw(); drawHome(); }
       await new Promise((r) => setTimeout(r, 150));
     } catch (err) {
       if (err.status === 403) return location.reload();
@@ -887,6 +917,6 @@ S = await api("state");
 theme();
 booted = true;
 document.body.classList.toggle("folded", !!localStorage.folded || innerWidth < 760);
-if (!location.hash && !S.demo && S.bodies.every((b) => b.state === "missing")) location.hash = "#/models";
+if (!S.demo && !localStorage.setupDone && !S.setup.every(toolReady)) location.hash = "#/setup";
 await render();
 sync();

@@ -90,6 +90,9 @@ def main():
             {"name": "Gemini models", "buckets": [{"id": "gemini-weekly", "window": "weekly",
                                                    "remaining_fraction": 0.64, "reset_time": reset}]}]}}}))
 
+    if args[:1] == ["models"]:
+        return None  # 演练模式没有可选的模型
+
     prompt = sys.stdin.read()
     if who == "gemini":
         prompt = json.loads(prompt)["message"]["content"]

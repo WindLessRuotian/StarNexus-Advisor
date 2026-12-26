@@ -195,3 +195,6 @@ main:has(.home) .head { border-color: transparent; position: relative; z-index: 
 ::view-transition-group(root) { animation-duration: .62s; } ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 .sweep-in::view-transition-new(root) { animation: sweep .62s cubic-bezier(.3, 0, .15, 1) both; } .sweep-out::view-transition-old(root) { z-index: 1; animation: sweep .5s cubic-bezier(.6, 0, .7, .4) reverse both; }
 @keyframes sweep { from { clip-path: circle(0 at var(--rx) var(--ry)); } to { clip-path: circle(var(--rr) at var(--rx) var(--ry)); } }
+/* 配置向导 */
+.num { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); font-size: 13px; } .wiz.ok .num { border-color: var(--good); color: var(--good); }
+.wiz > p { margin-top: 9px; } .tag { font-size: 12px; color: var(--soft); border: 1px solid var(--line); border-radius: 5px; padding: 0 6px; } .wizlog { margin-top: 10px; max-height: 120px; overflow: auto; font-size: 12.5px; white-space: pre-wrap; background: var(--bubble); padding: 8px 11px; border-radius: 8px; }

@@ -6,6 +6,21 @@ Claude、GPT、Gemini 分工做事，DeepSeek 判断意图，一共四家。
 
 把 Claude、GPT、Gemini 放进同一个桌面窗口分工干活。用的是你已有的订阅，通过三家官方命令行调用，不需要 API key。
 
+## 安装
+
+到仓库的 Releases 页下载最新的 `StarNexus-Advisor-Setup-x.y.z.exe`，双击安装（Windows 10/11 64 位），可以自己选安装位置。安装包没有代码签名，Windows 可能提示“已保护你的电脑”，点“更多信息”再点“仍要运行”。
+
+第一次打开会进配置向导，照着点按钮就行：
+
+1. **Git、GPT、Gemini**（Claude 和 Gemini 共用反重力，登录一次就行）：没装的点“安装”，会运行各家的官方安装脚本；装好后点“去登录”，会打开对应的登录页。登录在官网完成，星枢看不到你的密码。
+2. **DeepSeek**：可选，不填 key 也能用。
+
+缺一两家也能用，任务会自动改派。以后可以从“模型与技能”再打开向导。
+
+安装版的数据在 `%LOCALAPPDATA%\StarNexus-Advisor`，升级和卸载都不会删；没选文件夹时新建的项目放在“文档\星枢作品”。更新时下载新版直接装，会覆盖旧版。
+
+## 从源码运行
+
 双击 `start.cmd` 打开。想先看看流程，双击 `start-demo.cmd` 进演练模式，那里的回答都是预设的，不消耗额度。
 
 需要 Windows 11、Python 3.10+（自带 `pyw`）和 Git。桌面外壳用 Electron，装在 `desktop/node_modules`（约 370 MB）；换电脑时重装：
@@ -14,20 +29,15 @@ Claude、GPT、Gemini 分工做事，DeepSeek 判断意图，一共四家。
 cd desktop; npm.cmd install; node node_modules/electron/install.js
 ```
 
-没装 Electron 也能用，会退回 Edge 窗口，只是右侧栏打不开禁止嵌入的网站。
+没装 Electron 也能用，会退回 Edge 窗口，只是右侧栏打不开禁止嵌入的网站。`python -m tribody doctor` 可以在命令行里检查三家的状态。
 
-## 接入
+### 打包和发布
 
-Claude 不用单独安装，它和 Gemini 共用 `agy`
+推送到 `main` 后，GitHub Actions 会自动测试、打包，并发布一个新的 Release，版本号的第三位是构建号；只改 `.md` 文件不会触发。前两位在 `tribody/__init__.py` 里改。本机打包：
 
-在 PowerShell 里逐条运行，装完重开一个窗口再登录。
-
-| | 安装 | 登录 |
-|---|---|---|
-| GPT | `npm.cmd install -g @openai/codex` | `codex.cmd login` |
-| Gemini | `irm https://antigravity.google/cli/install.ps1 \| iex` | 运行 `agy`，用 Google 账号登录 |
-
-然后运行 `python -m tribody doctor` 检查，或在“模型与技能”里点“试一句”。缺一两家也能用，任务会自动改派。
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging/build.ps1
+```
 
 ### 需要的账号
 

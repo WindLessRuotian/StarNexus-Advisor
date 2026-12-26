@@ -5,3 +5,5 @@ __pycache__/
 *.pyc
 /作品/
 data-advisor/
+build/
+dist/

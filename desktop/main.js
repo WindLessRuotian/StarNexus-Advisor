@@ -4,16 +4,46 @@
 // - 外部网页用单独的会话，没有 Node、没有预加载脚本，也请求不到星枢的服务；
 // - 星枢自己的页面不允许跳到别处，只暴露一个改标题栏颜色的小接口。
 "use strict";
-const { app, BrowserWindow, Menu, ipcMain, nativeTheme, screen, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, session, shell } = require("electron");
 const fs = require("node:fs");
+const { spawn } = require("node:child_process");
 const path = require("node:path");
 
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-const home = new URL(arg("url") || "http://127.0.0.1:8777/");
+// 源码运行时由 Python 拉起并带上 --url；安装版反过来，由这里拉起后台。
+const pack = app.isPackaged ? require("./package.json") : {}, advisor = pack.edition === "advisor", title = advisor ? "星枢 · 顾问版" : "星枢";
+const demo = app.isPackaged && process.argv.includes("--demo");
+const home = new URL(app.isPackaged ? `http://127.0.0.1:${demo ? 8788 : advisor ? 8789 : 8787}/` : arg("url") || "http://127.0.0.1:8777/");
+const own = process.env.TRIBODY_HOME || path.join(process.env.LOCALAPPDATA || "", advisor ? "StarNexus-Advisor" : "StarNexus");
 if (home.protocol !== "http:" || home.hostname !== "127.0.0.1") throw new Error("只能打开本机的星枢服务");
-if (arg("data")) app.setPath("userData", path.resolve(arg("data")));
-app.setName("星枢");
-app.setAppUserModelId("local.tribody.desktop");
+if (app.isPackaged) app.setPath("userData", path.join(own, demo ? "data-demo" : advisor ? "data-advisor" : "data", "app"));
+else if (arg("data")) app.setPath("userData", path.resolve(arg("data")));
+app.setName(title);
+app.setAppUserModelId(app.isPackaged ? (advisor ? "local.starnexus.advisor" : "local.starnexus") : "local.tribody.desktop");
+
+async function health() {
+  try {
+    const info = await (await fetch(new URL("health", home), { signal: AbortSignal.timeout(2000) })).json();
+    return info.app === "tribody" ? info : null;
+  } catch { return null; }
+}
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** 后台不在就拉起来。关掉窗口后它会把没做完的任务做完再退出，所以这里不杀它。 */
+async function backend() {
+  let up = await health();
+  // 刚升级完时旧版后台可能还没退，等它走。
+  for (let i = 0; up && up.version !== app.getVersion() && i < 60; i++) { await pause(1000); up = await health(); }
+  if (up) return;
+  const exe = path.join(process.resourcesPath, "backend", "starnexus-server.exe");
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ELECTRON_|CLAUDE_CODE_|NODE_OPTIONS)/.test(k)));
+  let failed = "";
+  const child = spawn(exe, ["host", "--port", home.port, ...(demo ? ["--demo"] : [])], { detached: true, stdio: "ignore", windowsHide: true, env });
+  child.on("error", (err) => (failed = err.message));
+  child.on("exit", (code) => (failed = `后台退出了，退出码 ${code}`));
+  child.unref();
+  for (let i = 0; i < 160 && !failed; i++) { if (await health()) return; await pause(250); }
+  throw new Error(failed || "后台 40 秒没有响应");
+}
 
 const WEB = "persist:web"; // 外部网站，登录状态会保留
 const PREVIEW = "preview"; // 项目里的网页，用完即丢
@@ -66,7 +96,7 @@ function savedBounds() {
 function open() {
   const last = savedBounds();
   win = new BrowserWindow({
-    width: 1360, height: 880, ...last, minWidth: 720, minHeight: 520, title: "星枢", icon: path.join(__dirname, "icon.png"), show: false,
+    width: 1360, height: 880, ...last, minWidth: 720, minHeight: 520, title, icon: path.join(__dirname, "icon.png"), show: false,
     autoHideMenuBar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? "#0a0e16" : "#f6f8fb",
     webPreferences: { preload: path.join(__dirname, "preload.js"), webviewTag: true, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, plugins: true }, // plugins：显示 PDF 用
   });
@@ -80,7 +110,10 @@ function open() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    if (app.isPackaged) {
+      try { await backend(); } catch (err) { dialog.showErrorBox("星枢打不开", `${err.message}。\n可以重新安装试试；如果被安全软件拦下，请放行后再打开。`); return app.quit(); }
+    }
     [WEB, PREVIEW].forEach((name) => lockDown(session.fromPartition(name)));
     const own = new Set(["clipboard-sanitized-write", "fullscreen"]);
     session.defaultSession.setPermissionRequestHandler((_, name, done) => done(own.has(name)));

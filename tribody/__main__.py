@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 
 from .bodies import LABELS, demo_command, make
-from .config import ADVISOR, BODIES, EDITION, ROOT, Config, data_dir
+from .config import ADVISOR, BODIES, EDITION, FROZEN, HOME, ROOT, Config, data_dir
 
 INSTALL = {
     "claude": ("irm https://claude.ai/install.ps1 | iex", "claude  （打开后按提示登录订阅账号；用 npm 装的写成 claude.cmd）"),
@@ -41,7 +41,7 @@ def health(port: int) -> dict | None:
 
 
 def demo_setup() -> tuple[Path, dict]:
-    data = ROOT / "data-demo"
+    data = HOME / "data-demo"
     project = data / "示例项目"
     if not (project / ".git").exists():
         project.mkdir(parents=True, exist_ok=True)
@@ -54,9 +54,9 @@ def demo_setup() -> tuple[Path, dict]:
 
 def advisor_setup() -> tuple[Path, dict]:
     """顾问版有自己的数据目录。第一次用时沿用主版本里已经找到的程序路径和 DeepSeek key。"""
-    main, data = data_dir(), ROOT / "data-advisor"
-    if not data.exists():
-        data.mkdir()
+    main, data = data_dir(), HOME / "data-advisor"
+    if not (data / "config.json").exists():  # 打包版的外壳会先建好这个文件夹
+        data.mkdir(parents=True, exist_ok=True)
         saved = json.loads((main / "config.json").read_text(encoding="utf-8")) if (main / "config.json").exists() else {}
         bins = {b: {"bin": saved.get("bodies", {}).get(b, {}).get("bin", "")} for b in ("gpt", "gemini")}
         bins["claude"] = dict(bins["gemini"])  # 都是 agy
@@ -96,9 +96,21 @@ def doctor(advisor: bool) -> int:
 def main() -> int:
     if sys.stdout:
         sys.stdout.reconfigure(encoding="utf-8")
+    if sys.argv[1:2] == ["pick-folder"]:
+        from .desktop import pick_window
+        pick_window((sys.argv[2:] or [""])[0])
+        return 0
+    if sys.argv[1:2] == ["demo-cli"]:
+        from . import demo_cli
+        del sys.argv[1]
+        demo_cli.main()
+        return 0
+    if FROZEN and os.name == "nt":
+        import ctypes
+        ctypes.windll.kernel32.SetDllDirectoryW(None)  # 不让子进程错用打包在里面的 DLL
     parser = argparse.ArgumentParser(prog="tribody", description="星枢：Claude、GPT、Gemini 协作工作台")
-    parser.add_argument("command", nargs="?", default="app", choices=["app", "serve", "doctor"],
-                        help="app 打开桌面窗口；serve 只起服务；doctor 检查三个 CLI")
+    parser.add_argument("command", nargs="?", default="app", choices=["app", "serve", "host", "doctor"],
+                        help="app 打开桌面窗口；serve 只起服务；host 由安装版的外壳调用，没人用就退出；doctor 检查三个 CLI")
     parser.add_argument("--demo", action="store_true", help="演练模式：用内置替身走完整流程，不调用模型")
     parser.add_argument("--advisor", action="store_true", default=EDITION == "advisor", help="顾问版：Claude 用反重力自带的额度，只当顾问；对话和设置单独存放")
     parser.add_argument("--port", type=int, default=0)
@@ -132,6 +144,7 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        app.setup.close()
         app.engine.shutdown()
         srv.shutdown()
         app.preview.close()

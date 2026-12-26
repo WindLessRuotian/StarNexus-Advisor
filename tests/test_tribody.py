@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -18,6 +19,8 @@ from unittest import mock
 
 from tribody import desktop, gitops, intent, prompts, router, shots, viewer
 from tribody.bodies import make, parse_reset, tool_line, Body, Claude, Codex, Gemini, Result, classify, demo_command, extract_json
+from tribody import setup
+from tribody.process import NO_WINDOW
 from tribody.config import ADVISOR, BODIES, DEFAULTS, Config
 from tribody.engine import Stop
 from tribody.server import App, make_server
@@ -787,6 +790,71 @@ class ClaudeQuota(Base):
                 time.sleep(0.05)
             self.assertEqual(read.call_count, 1)
         self.assertEqual([q["left_pct"] for q in self.app.gov._state["claude"]["quota"]], [70, 88])
+
+
+class Wizard(Base):
+    def wizard(self, demo=False):
+        cfg, gov = mock.Mock(), mock.Mock()
+        cfg.get.return_value = self.app.config.get()
+        gov.facts.return_value = (True, False)
+        s = setup.Setup(cfg, gov, mock.Mock(), mock.Mock(), demo)
+        self.addCleanup(s.close)
+        return s
+
+    def settle(self, s, name, limit=20):
+        end = time.time() + limit
+        while time.time() < end:
+            row = next(r for r in s.view() if r["id"] == name)
+            if not row["phase"]:
+                return row
+            time.sleep(0.05)
+        self.fail("没有结束")
+
+    def test_install_shows_output_and_reports_success_by_finding_the_program(self):
+        s = self.wizard()
+        with mock.patch.dict(setup.INSTALL, {"gpt": [sys.executable, "-c", "print('downloading'); print('done')"]}), mock.patch.object(Codex, "command", return_value=["codex"]):
+            s.start("gpt", "install")
+            with self.assertRaises(ValueError):
+                s.start("gpt", "install")
+            row = self.settle(s, "gpt")
+        self.assertEqual((row["error"], row["log"]), ("", ["downloading", "done"]))
+        s.detect.assert_called()
+
+    def test_failed_install_says_so(self):
+        s = self.wizard()
+        with mock.patch.dict(setup.INSTALL, {"gpt": [sys.executable, "-c", "raise SystemExit(3)"]}), mock.patch.object(Codex, "command", return_value=None):
+            s.start("gpt", "install")
+            self.assertIn("退出码 3", self.settle(s, "gpt")["error"])
+
+    def test_login_succeeds_only_when_the_tool_says_so(self):
+        for state, ok in ((True, True), (False, False)):
+            s = self.wizard()
+            with mock.patch.dict(setup.LOGIN, {"gpt": ["-c", "pass"]}), mock.patch.object(Codex, "command", return_value=[sys.executable]), \
+                    mock.patch.object(Codex, "login_state", return_value=state), mock.patch.object(subprocess, "CREATE_NEW_CONSOLE", NO_WINDOW, create=True):
+                s.start("gpt", "login")
+                self.assertEqual(self.settle(s, "gpt")["error"] == "", ok)
+
+    def test_cancel_stops_a_running_install(self):
+        s = self.wizard()
+        with mock.patch.dict(setup.INSTALL, {"gpt": [sys.executable, "-c", "import time; time.sleep(60)"]}):
+            s.start("gpt", "install")
+            time.sleep(0.5)
+            s.cancel("gpt")
+            self.assertEqual(self.settle(s, "gpt")["error"], "已取消")
+
+    def test_only_known_steps_and_never_in_demo(self):
+        s = self.wizard()
+        for bad in (("rm", "install"), ("gpt", "delete"), ("git", "login")):
+            with self.assertRaises(KeyError):
+                s.start(*bad)
+        with self.assertRaises(ValueError):
+            self.wizard(demo=True).start("gpt", "install")
+
+    def test_advisor_edition_logs_in_once_for_gemini_and_claude(self):
+        self.assertEqual(self.wizard().names(), ["git", "claude", "gpt", "gemini"])
+        s = self.wizard()
+        s.config.get.return_value["bodies"]["claude"]["via"] = "agy"
+        self.assertEqual(s.names(), ["git", "gpt", "gemini"])
 
 
 class AdvisorEdition(Base):

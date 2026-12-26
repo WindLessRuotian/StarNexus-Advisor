@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .config import FROZEN, helper
 from .process import NO_WINDOW, run_stream
 
 LABELS = {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini"}
@@ -343,6 +344,10 @@ class Claude(Body):
 class Codex(Body):
     name, exe = "gpt", "codex"
 
+    def known_paths(self) -> list[Path]:
+        local = os.environ.get("LOCALAPPDATA")
+        return [Path(local) / "Programs/OpenAI/Codex/bin/codex.exe"] if local else []
+
     def shim_targets(self) -> list[str]:
         return ["node_modules/@openai/codex/bin/codex.js"]
 
@@ -518,7 +523,6 @@ def make(name: str, config: dict[str, Any]) -> Body:
 
 
 def demo_command(name: str) -> list[str]:
-    exe = sys.executable
-    if exe.lower().endswith("pythonw.exe"):
-        exe = exe[:-5] + ".exe"
-    return [exe, str(Path(__file__).with_name("demo_cli.py")), name]
+    if FROZEN:
+        return helper("demo-cli", name)
+    return [helper()[0], str(Path(__file__).with_name("demo_cli.py")), name]
