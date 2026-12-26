@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="token" content="__TOKEN__">
+<title>星枢</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<aside id="side" aria-label="侧栏">
+  <div class="bar" id="topbar"></div>
+  <nav id="nav" aria-label="主要功能"></nav>
+  <p id="demo" hidden>演练模式：回答都是预设的，没有调用真实模型</p>
+  <div id="list"></div>
+  <button id="account" aria-haspopup="menu"></button>
+</aside>
+<div class="grip" id="grip-side"></div>
+<main id="main"></main>
+<div class="grip" id="grip-panel" hidden></div>
+<aside id="panel" aria-label="步骤与改动" hidden></aside>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

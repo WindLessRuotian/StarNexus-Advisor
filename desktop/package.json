@@ -1,0 +1,11 @@
+{
+  "name": "tribody-desktop",
+  "productName": "星枢",
+  "version": "0.3.0",
+  "private": true,
+  "description": "星枢的桌面外壳",
+  "main": "main.js",
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

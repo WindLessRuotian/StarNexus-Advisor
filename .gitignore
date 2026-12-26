@@ -1,0 +1,7 @@
+data/
+desktop/node_modules/
+data-demo/
+__pycache__/
+*.pyc
+/作品/
+data-advisor/
