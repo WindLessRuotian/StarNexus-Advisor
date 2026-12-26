@@ -1,5 +1,10 @@
 # 星枢 · 顾问版
 
+> **这个版本已经并入主版本，这个仓库不再更新。**
+>
+> 从 0.7.4 起，[星枢](https://github.com/WindLessRuotian/StarNexus) 会自动判断：没有 Claude 订阅（没装或没登录）而 Gemini 能用时，就借 Gemini 自带的那份 Claude 额度，按这里说的顾问策略分工；也可以在它的“配置”里手动选。请到[主仓库的 Releases](https://github.com/WindLessRuotian/StarNexus/releases) 下载新版。
+>
+> 已经装了顾问版的：它还能照常用，但不会再收到更新。它的对话和设置在 `%LOCALAPPDATA%\StarNexus-Advisor`，主版本不读也不删，两边的数据不互通。
 Gemini 做中枢，GPT 写代码，Claude 只在关键处当顾问（用反重力自带的 Claude 额度），DeepSeek 判断意图。策略参考 [TriBody-Agents](https://github.com/AFangTeam/TriBody-Agents)。
 
 Claude、GPT、Gemini 分工做事，DeepSeek 判断意图，一共四家。
